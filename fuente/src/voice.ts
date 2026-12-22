@@ -34,16 +34,17 @@ const PLAIN = ['a', 'be', 'ce', 'de', 'e', 'efe', 'ge', 'hache', 'jota'];
 export const spoken = (text: string, words = false) =>
   text.replace(/\b([A-HJ])([1-9])\b/g, (_, l, n) => `${(words ? WORDS : PLAIN)[LETTERS.indexOf(l)]} ${n}`);
 
-interface Hooks { useWords: () => boolean; listening: (open: boolean) => void; canListen: () => boolean; heard: (text: string, cmd: Command | null) => void; changed: (on: boolean, error?: string) => void; }
+interface Hooks { useWords: () => boolean; listening: (open: boolean) => void; problem: (code: string) => void; canListen: () => boolean; heard: (text: string, cmd: Command | null) => void; changed: (on: boolean, error?: string) => void; }
 
 export function createVoice(hooks: Hooks) {
   const w = window as any, Recognition = w.SpeechRecognition || w.webkitSpeechRecognition;
-  let on = false, rec: any = null, timer = 0, speaking = 0, quietAt = 0, silent = 0, lock: any = null;
+  let on = false, rec: any = null, since = 0, timer = 0, speaking = 0, quietAt = 0, silent = 0, lock: any = null;
 
-  const busy = () => speaking > 0 || !!w.speechSynthesis?.speaking || Date.now() < quietAt;
+  const busy = () => speaking > 0 || Date.now() < quietAt;
+  const drop = () => { const r = rec; rec = null; if (r) { hooks.listening(false); try { r.abort(); } catch {} } };
   function speak(text: string) {
     if (!on || !text || !w.speechSynthesis) return;
-    rec?.abort(); // never let the microphone hear the app itself
+    drop(); // never let the microphone hear the app itself
     const u = new SpeechSynthesisUtterance(spoken(text, hooks.useWords()));
     u.lang = 'es-ES'; speaking++;
     let done = false;
@@ -53,32 +54,35 @@ export function createVoice(hooks: Hooks) {
     w.speechSynthesis.speak(u);
   }
   function listen() {
+    if (rec && Date.now() - since > 15000) drop();
     if (!on || rec || busy() || document.hidden || !hooks.canListen()) return;
     const r = new Recognition();
     r.lang = 'es-ES'; r.maxAlternatives = 5; r.interimResults = false; r.continuous = false;
     r.onresult = (e: any) => {
-      if (busy()) return;
+      if (busy() || rec !== r) return;
       const alts = Array.from(e.results[e.results.length - 1] as ArrayLike<any>, a => a.transcript as string);
       const best = alts.find(a => parse(a)) ?? alts[0];
       silent = 0; hooks.heard(best, parse(best));
     };
     r.onerror = (e: any) => {
+      if (rec !== r) return;
+      if (e.error !== 'no-speech' && e.error !== 'aborted') hooks.problem(e.error);
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') stop('Sin permiso de micrófono. Abre la app en Chrome, no dentro de la app de Claude, y acepta el permiso.');
       else if (e.error === 'audio-capture') stop('No se encuentra el micrófono.');
       else if (e.error === 'network') stop('El reconocimiento de voz necesita conexión.');
       else if (e.error === 'language-not-supported') stop('Este navegador no reconoce voz en español.');
     };
     r.onaudiostart = () => hooks.listening(true);
-    r.onend = () => { hooks.listening(false); if (rec === r) { rec = null; setTimeout(listen, 50); } };
-    try { r.start(); rec = r; } catch { rec = null; }
+    r.onend = () => { if (rec === r) { hooks.listening(false); rec = null; setTimeout(listen, 50); } };
+    try { r.start(); rec = r; since = Date.now(); } catch (e: any) { rec = null; hooks.problem(e?.name ?? 'start'); }
   }
   function stop(error?: string) {
-    on = false; clearInterval(timer); rec?.abort(); rec = null; speaking = 0;
+    on = false; clearInterval(timer); drop(); speaking = 0;
     w.speechSynthesis?.cancel(); lock?.release().catch(() => {}); lock = null;
     hooks.changed(false, error);
   }
   async function wake() { try { lock = await (navigator as any).wakeLock?.request('screen'); } catch {} }
-  document.addEventListener('visibilitychange', () => { if (!on) return; if (document.hidden) rec?.abort(); else wake(); });
+  document.addEventListener('visibilitychange', () => { if (!on) return; if (document.hidden) drop(); else wake(); });
 
   return {
     get on() { return on; },

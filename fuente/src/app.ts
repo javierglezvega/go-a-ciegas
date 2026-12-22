@@ -122,6 +122,7 @@ const voice = createVoice({
   canListen: () => ready && !busy && (!!over || st.turn === cfg.human),
   heard,
   useWords: () => cfg.words,
+  problem(code) { $('heard').textContent = `Aviso del micrófono: ${code}`; },
   listening(open) { $('mic').textContent = open ? '● Escuchando' : ''; },
   changed(on, error) {
     $('voice').textContent = on ? 'Voz activada · Parar' : 'Jugar por voz';

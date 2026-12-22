@@ -1,19 +1,29 @@
 import { A, N, NB, LETTERS, name } from './rules';
-import { createVoice } from './voice';
+import { createVoice, spoken } from './voice';
 
 type Mode = 'find' | 'name';
 interface Point { n: number; err: number; ms: number }
 const KEY = [20, 24, 40, 56, 60];
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const load = () => { try { return JSON.parse(localStorage.getItem('goc-drill') || 'null'); } catch { return null; } };
-interface Data { points: Record<Mode, Point[]>; mode: Mode; chosen: number[]; secs: number; voice: boolean }
-const data: Data = { points: { find: blank(), name: blank() }, mode: 'find', chosen: KEY, secs: 120, voice: false, ...load() };
+interface Data { points: Record<Mode, Point[]>; mode: Mode; chosen: number[]; secs: number; voice: boolean; dictate: boolean }
+const data: Data = { points: { find: blank(), name: blank() }, mode: 'find', chosen: KEY, secs: 120, voice: false, dictate: false, ...load() };
+/** Reads the point to find aloud. */
+function dictate() {
+  const synth = window.speechSynthesis;
+  if (!synth || !running) return;
+  synth.cancel();
+  const u = new SpeechSynthesisUtterance(spoken(name(target), !!gameWords()));
+  u.lang = 'es-ES'; synth.speak(u);
+}
+const gameWords = () => { try { return JSON.parse(localStorage.getItem('goc-cfg') || '{}').words; } catch { return false; } };
 const voice = createVoice({
   useWords: () => false,
-  canListen: () => running && !locked && data.mode === 'name',
+  problem(code) { $('dHeard').textContent = `Aviso del micrófono: ${code}`; },
+  canListen: () => running && data.mode === 'name',
   listening(open) { $('dMic').textContent = open ? '● Escuchando' : ''; },
   heard(text, cmd) {
-    if (!running || locked) return;
+    if (!running) return;
     $('dHeard').textContent = `He oído: «${text}»`;
     // Speaking takes longer than tapping, so it should not make a point look hard.
     if (cmd?.type === 'move') answer(cmd.p, 1000);
@@ -23,7 +33,7 @@ const voice = createVoice({
 function blank(): Point[] { return Array.from({ length: A }, () => ({ n: 0, err: 0, ms: 0 })); }
 const save = () => { try { localStorage.setItem('goc-drill', JSON.stringify(data)); } catch {} };
 
-let running = false, locked = false, target = -1, wrong = -1, col: number | null = null, row: number | null = null;
+let running = false, missed = false, target = -1, wrong = -1, col: number | null = null, row: number | null = null;
 let start = 0, end = 0, since = 0, ok = 0, fail = 0, total = 0, timer = 0, round = 0;
 
 /** Slow or often-missed points come up more often. */
@@ -43,8 +53,11 @@ function board() {
   for (const p of KEY) h += `<circle class="star" cx="${xy(p)[0]}" cy="${xy(p)[1]}" r="3"/>`;
   const dot = (p: number, cls: string) => { const [x, y] = xy(p); return `<circle class="${cls}" cx="${x}" cy="${y}" r="14"/>`; };
   if (!running) for (const p of data.chosen) h += dot(p, 'pick');
-  if (running && (data.mode === 'name' || locked)) h += dot(target, 'hit');
-  if (running && wrong >= 0) h += dot(wrong, 'miss');
+  if (running && data.mode === 'name') h += dot(target, 'hit');
+  if (running && wrong >= 0) {
+    const [x, y] = xy(wrong);
+    h += `<path class="miss" d="M${x - 11} ${y - 11}l22 22M${x + 11} ${y - 11}l-22 22"/>`;
+  }
   return `<svg viewBox="0 0 380 380" role="img" aria-label="Tablero de 9 por 9">${h}</svg>`;
 }
 
@@ -53,7 +66,10 @@ function render() {
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
   $('dBoard').innerHTML = board();
   const count = data.chosen.length;
-  $('dPrompt').textContent = !running ? `${count} ${count === 1 ? 'punto' : 'puntos'}` : m === 'find' ? name(target) : (col === null ? '?' : LETTERS[col]) + (row === null ? '' : String(row));
+  const hidden = m === 'find' && data.dictate;
+  $('dDictateRow').hidden = m !== 'find';
+  $('dRepeat').hidden = !running || !hidden;
+  $('dPrompt').textContent = !running ? `${count} ${count === 1 ? 'punto' : 'puntos'}` : m === 'find' ? (hidden ? '♪' : name(target)) : (col === null ? '?' : LETTERS[col]) + (row === null ? '' : String(row));
   $('dHint').textContent = !running ? 'Toca el tablero para elegir qué estudiar' : m === 'find' ? 'Toca el punto en el tablero' : 'Teclea la coordenada del punto marcado';
   $('dPrompt').classList.toggle('small', !running);
   $('dSetup').hidden = running;
@@ -71,28 +87,36 @@ function render() {
 }
 
 function next() {
-  target = pick(data.points[data.mode], data.chosen, target); wrong = -1; col = row = null; locked = false;
+  target = pick(data.points[data.mode], data.chosen, target); wrong = -1; col = row = null; missed = false;
   since = Date.now(); render();
+  if (data.mode === 'find' && data.dictate) dictate();
 }
 
+/** A wrong answer is marked and the same point stays until it is solved. */
 function answer(p: number, allowance = 0) {
-  if (!running || locked) return;
-  const s = data.points[data.mode][target], ms = Math.max(0, Math.min(15000, Date.now() - since - allowance)), right = p === target;
-  // Recent answers count more, so a point stops being "hard" once it is learnt.
-  if (s.n >= 6) { s.err *= 5 / s.n; s.n = 5; }
-  s.ms = s.n ? s.ms + (ms - s.ms) / (s.n + 1) : ms; s.n++;
-  if (right) { ok++; total += ms; $('dMsg').textContent = ''; save(); next(); return; }
-  fail++; s.err++; locked = true; wrong = data.mode === 'find' ? p : -1; save();
-  $('dMsg').textContent = data.mode === 'find' ? `Has tocado ${name(p)}. ${name(target)} es el punto verde` : `Era ${name(target)}, no ${name(p)}`;
+  if (!running) return;
+  const right = p === target;
+  // Only the first attempt at each point counts for the statistics.
+  if (!missed) {
+    const s = data.points[data.mode][target], ms = Math.max(0, Math.min(15000, Date.now() - since - allowance));
+    // Recent answers count more, so a point stops being "hard" once it is learnt.
+    if (s.n >= 6) { s.err *= 5 / s.n; s.n = 5; }
+    s.ms = s.n ? s.ms + (ms - s.ms) / (s.n + 1) : ms; s.n++;
+    if (right) { ok++; total += ms; } else { fail++; s.err++; missed = true; }
+    save();
+  }
+  if (right) { $('dMsg').textContent = ''; $('dMsg').classList.remove('bad'); next(); return; }
+  wrong = data.mode === 'find' ? p : -1; col = row = null;
+  $('dMsg').textContent = `✕ ${data.mode === 'find' ? 'Has tocado' : 'No es'} ${name(p)}. Prueba otra vez`;
+  $('dMsg').classList.add('bad');
   render();
-  const r = round;
-  setTimeout(() => { if (running && r === round) { $('dMsg').textContent = ''; next(); } }, 1500);
 }
 
 export function stopDrill() {
   if (!running) return;
   running = false; round++; clearInterval(timer);
   if (voice.on) voice.stop();
+  window.speechSynthesis?.cancel(); $('dMsg').classList.remove('bad');
   $('dHeard').textContent = '';
   $('dMsg').textContent = ok || fail ? `${ok} aciertos, ${fail} fallos` + (ok ? `, ${(total / ok / 1000).toFixed(1).replace('.', ',')} s por acierto` : '') : '';
   save(); render();
@@ -101,9 +125,9 @@ export function stopDrill() {
 export function setupDrills() {
   $('dCols').innerHTML = [...LETTERS].map((l, i) => `<button data-dcol="${i}">${l}</button>`).join('');
   $('dRows').innerHTML = Array.from({ length: N }, (_, i) => `<button data-drow="${i + 1}">${i + 1}</button>`).join('');
-  const typed = () => { if (col !== null && row !== null) { const p = (N - row) * N + col; render(); answer(p); if (running && !locked) { col = row = null; render(); } } else render(); };
-  $('dCols').onclick = e => { const v = (e.target as HTMLElement).dataset.dcol; if (v && !locked) { col = +v; typed(); } };
-  $('dRows').onclick = e => { const v = (e.target as HTMLElement).dataset.drow; if (v && !locked) { row = +v; typed(); } };
+  const typed = () => { if (col !== null && row !== null) answer((N - row) * N + col); else render(); };
+  $('dCols').onclick = e => { const v = (e.target as HTMLElement).dataset.dcol; if (v) { col = +v; typed(); } };
+  $('dRows').onclick = e => { const v = (e.target as HTMLElement).dataset.drow; if (v) { row = +v; typed(); } };
   $('dModes').onclick = e => { const v = (e.target as HTMLElement).dataset.mode as Mode; if (v) { stopDrill(); data.mode = v; ok = fail = 0; $('dMsg').textContent = ''; save(); render(); } };
   $('dStart').onclick = () => {
     if (running) return stopDrill();
@@ -115,6 +139,9 @@ export function setupDrills() {
     // Started from this click so that the browser can ask for the microphone.
     if (data.voice && data.mode === 'name') voice.start();
   };
+  const say = $<HTMLInputElement>('dDictate'); say.checked = data.dictate;
+  say.onchange = () => { data.dictate = say.checked; save(); };
+  $('dRepeat').onclick = dictate;
   const useVoice = $<HTMLInputElement>('dVoice'); useVoice.checked = data.voice;
   useVoice.onchange = () => { data.voice = useVoice.checked; save(); };
   $('dBoard').onclick = e => {

@@ -49,8 +49,10 @@ nav button[aria-pressed="true"]{color:var(--fg);border-bottom-color:var(--accent
 .pick{fill:var(--accent);opacity:.55}
 #mic{min-height:1.4em;color:var(--accent)}
 .mic{color:var(--accent)}
+#dMic,#mic,#dHeard,#heard{height:1.4em;min-height:1.4em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#drill .msg.bad{color:var(--bad)}
 .hit{fill:var(--accent)}
-.miss{fill:none;stroke:var(--bad);stroke-width:4}
+.miss{fill:none;stroke:var(--bad);stroke-width:5;stroke-linecap:round}
 .line{stroke:var(--line);stroke-width:1;fill:none}
 .star{fill:var(--line)}
 svg text{fill:var(--dim);font-size:12px;text-anchor:middle}
@@ -110,10 +112,12 @@ footer{color:var(--dim);font-size:12px;text-align:center}
     <div id="dMsg" class="msg" role="status"></div>
     <div id="dMic" class="dim center mic"></div>
     <div id="dHeard" class="dim center"></div>
+    <button id="dRepeat" hidden>Repetir coordenada</button>
     <div id="dBoard" class="board"></div>
     <div id="dPad" class="stack"><div class="keys" id="dCols"></div><div class="keys" id="dRows"></div></div>
     <div id="dSetup" class="stack">
       <div class="row"><button id="dKey">Claves</button><button id="dGrow">Ampliar</button><button id="dAll">Todos</button><button id="dNone">Vaciar</button></div>
+      <label class="row between" id="dDictateRow">Dictar las coordenadas <input type="checkbox" id="dDictate"></label>
       <label class="row between" id="dVoiceRow">Responder por voz <input type="checkbox" id="dVoice"></label>
       <label class="row between">Duración <select id="dTime"><option value="30">30 segundos</option><option value="60">1 minuto</option><option value="120">2 minutos</option><option value="180">3 minutos</option><option value="300">5 minutos</option><option value="600">10 minutos</option><option value="1800">30 minutos</option><option value="0">Sin límite</option></select></label>
     </div>
