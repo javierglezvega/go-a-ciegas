@@ -14,6 +14,8 @@ let stats = { peeks: 0, queries: 0, errors: 0 };
 let busy = false, ready = false, peeking = false, gameId = 0;
 let col: number | null = null, row: number | null = null, pending: number | null = null;
 let reviewAt: number | null = null;
+/** Replaying the game from memory: i is the next move to remember. */
+let recall: { i: number; missed: boolean; ok: number; firstMiss: number; flash: number | null } | null = null;
 
 /* engine */
 let worker: Worker, seq = 0;
@@ -102,7 +104,7 @@ async function finish() {
 }
 
 function newGame() {
-  lastSpoken = ''; asked = null; gameId++; st = initial(); over = null; reviewAt = null; busy = false; col = row = pending = null;
+  lastSpoken = ''; asked = null; recall = null; gameId++; st = initial(); over = null; reviewAt = null; busy = false; col = row = pending = null;
   stats = { peeks: 0, queries: 0, errors: 0 };
   say(ready ? '' : message); persist(); render();
   if (ready && cfg.human !== 1) reply();
@@ -114,6 +116,39 @@ function query(p: number) {
   if (!c) return say(`${name(p)}: vacío`);
   const g = group(st.stones, p);
   say(`${name(p)}: ${c === 1 ? 'negra' : 'blanca'}, grupo de ${g.stones.length} con ${g.libs.size} ${g.libs.size === 1 ? 'libertad' : 'libertades'}`);
+}
+
+/* recall */
+const realMoves = (upTo = st.moves.length) => st.moves.slice(0, upTo).filter(m => m !== PASS).length;
+/** Passes are not asked: there is no point on the board to remember. */
+const skipPasses = () => { while (recall && st.moves[recall.i] === PASS) recall.i++; };
+function startRecall() {
+  if (!realMoves()) return;
+  recall = { i: 0, missed: false, ok: 0, firstMiss: 0, flash: null };
+  skipPasses(); say(''); render();
+}
+function missMove() {
+  if (!recall || recall.missed) return;
+  recall.missed = true; recall.firstMiss ||= realMoves(recall.i) + 1;
+}
+function advance() {
+  if (!recall) return;
+  if (!recall.missed) recall.ok++;
+  recall.i++; recall.missed = false; recall.flash = null; skipPasses();
+  if (recall.i < st.moves.length) return render();
+  const { ok, firstMiss } = recall;
+  recall = null; reviewAt = st.moves.length;
+  say(`Partida completa. ${ok} de ${realMoves()} a la primera` + (firstMiss ? `. Primer fallo en la jugada ${firstMiss}` : ''));
+  render();
+}
+function recallAnswer(p: number) {
+  if (!recall) return;
+  const target = st.moves[recall.i];
+  if (p === target) { say(''); return advance(); }
+  // Touching a stone that is already placed is a slip, not a memory mistake.
+  if (st.boards[recall.i][p]) return say(`${name(p)} ya está ocupado`, true);
+  missMove(); recall.flash = p;
+  say(`No es ${name(p)}. Prueba otra vez`, true); render();
 }
 
 /* voice */
@@ -136,6 +171,7 @@ function heard(text: string, cmd: Command | null) {
   $('heard').textContent = `He oído: «${text}»`;
   if (!cmd) return voice.speak('No te he entendido');
   if (cmd.type === 'new') { if (over) newGame(); return; }
+  if (recall) { if (cmd.type === 'move') recallAnswer(cmd.p); return; }
   if (cmd.type === 'repeat') return voice.speak(lastSpoken || 'Aún no hay jugadas de la IA');
   if (over) return;
   if (cmd.type === 'query') { asked = null; return query(cmd.p); }
@@ -151,7 +187,7 @@ function heard(text: string, cmd: Command | null) {
 
 /* rendering */
 function boardSvg() {
-  const review = reviewAt !== null, at = review ? reviewAt! : st.moves.length;
+  const review = reviewAt !== null, at = recall ? recall.i : review ? reviewAt! : st.moves.length;
   const stones = st.boards[at];
   const mode = review || peeking ? 'full' : cfg.view;
   const xy = (p: number) => [30 + (p % N) * 40, 30 + Math.floor(p / N) * 40];
@@ -172,6 +208,10 @@ function boardSvg() {
     if (p === last) h += `<circle class="mark" cx="${x}" cy="${y}" r="6"/>`;
   }
   if (pending !== null) { const [x, y] = xy(pending); h += `<circle class="ghost" cx="${x}" cy="${y}" r="17"/>`; }
+  if (recall && recall.flash !== null) {
+    const [x, y] = xy(recall.flash);
+    h += `<circle class="wrong" cx="${x}" cy="${y}" r="14"/><path class="miss" d="M${x - 11} ${y - 11}l22 22M${x + 11} ${y - 11}l-22 22"/>`;
+  }
   return `<svg viewBox="0 0 380 390" role="img" aria-label="Tablero de 9 por 9">${h}</svg>`;
 }
 
@@ -205,6 +245,19 @@ function render() {
   $('review').textContent = `Jugada ${n} de ${st.moves.length}`;
   $('stats').textContent = `Miradas ${stats.peeks} · Consultas ${stats.queries} · Errores ${stats.errors}`;
   $('levelName').textContent = `Nivel ${cfg.level + 1}`;
+
+  $('endRecall').hidden = !!over;
+  $<HTMLButtonElement>('endRecall').disabled = !ready || busy || realMoves() < 2;
+  $('recallBox').hidden = !recall;
+  $<HTMLButtonElement>('recall').disabled = !realMoves();
+  if (recall) {
+    const mover = recall.i % 2 ? 2 : 1;
+    $('after').hidden = true;
+    $('who').textContent = `Jugada ${realMoves(recall.i) + 1} de ${realMoves()} · ${mover === 1 ? 'Negras' : 'Blancas'} (${mover === cfg.human ? 'tú' : 'IA'})`;
+    $('coord').textContent = '?';
+    $('turn').textContent = '¿Dónde se jugó?';
+    $('stats').textContent = `A la primera: ${recall.ok}`;
+  }
 }
 
 /* controls */
@@ -228,11 +281,12 @@ function setup() {
     else { armed = Date.now(); $('resign').textContent = '¿Seguro?'; setTimeout(() => $('resign').textContent = 'Abandonar', 3000); }
   };
   $('board').onclick = e => {
-    if (cfg.input !== 'tap' || over || cfg.view === 'none') return;
+    if (!recall && (cfg.input !== 'tap' || over || cfg.view === 'none')) return;
     const svg = $('board').querySelector('svg')!.getBoundingClientRect(), k = 380 / svg.width;
     const x = Math.round(((e.clientX - svg.left) * k - 30) / 40), y = Math.round(((e.clientY - svg.top) * k - 30) / 40);
     if (x < 0 || x > 8 || y < 0 || y > 8) return;
     const p = y * N + x;
+    if (recall) return recallAnswer(p);
     // Two taps on the same point play it, which avoids slips on a small screen.
     if (pending === p && st.turn === cfg.human && !busy) submit(p); else { pending = p; render(); }
   };
@@ -247,6 +301,22 @@ function setup() {
   $('prev').onclick = () => { reviewAt = Math.max(0, reviewAt! - 1); render(); };
   $('next').onclick = () => { reviewAt = Math.min(st.moves.length, reviewAt! + 1); render(); };
   $('again').onclick = newGame;
+  $('recall').onclick = startRecall;
+  // Stopping to recall is not a result, so it never changes the level.
+  let armedEnd = 0;
+  $('endRecall').onclick = () => {
+    if (Date.now() - armedEnd < 3000) {
+      armedEnd = 0; $('endRecall').textContent = 'Terminar y recordar';
+      gameId++; over = 'Partida terminada'; reviewAt = st.moves.length; col = row = pending = asked = null;
+      persist(); startRecall();
+    } else { armedEnd = Date.now(); $('endRecall').textContent = 'Pulsa otra vez para terminar'; setTimeout(() => $('endRecall').textContent = 'Terminar y recordar', 3000); }
+  };
+  $('hint').onclick = () => {
+    if (!recall) return;
+    missMove(); const p = st.moves[recall.i];
+    say(`Era ${name(p)}`); advance();
+  };
+  $('quitRecall').onclick = () => { recall = null; reviewAt = st.moves.length; say(''); render(); };
   $('openSet').onclick = () => { $('settings').hidden = !$('settings').hidden; };
   let armedNew = 0;
   $('restart').onclick = () => {

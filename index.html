@@ -97,11 +97,14 @@ footer{color:var(--dim);font-size:12px;text-align:center}
     <div id="pad"><div class="keys" id="cols"></div><div class="keys" id="rows"></div></div>
     <div class="row"><button class="primary" id="go">Jugar</button><button id="query">Consultar</button></div>
     <div class="row"><button id="peek">Mirar (mantén)</button><button id="pass">Pasar</button><button id="resign">Abandonar</button></div>
+    <button id="endRecall">Terminar y recordar</button>
   </div>
   <div id="after">
     <div class="row"><button id="prev">Anterior</button><span id="review" style="flex:1;text-align:center"></span><button id="next">Siguiente</button></div>
+    <button id="recall">Recordar la partida</button>
     <button class="primary" id="again">Nueva partida</button>
   </div>
+  <div id="recallBox" class="row" hidden><button id="hint">Ver jugada</button><button id="quitRecall">Salir</button></div>
   <button id="voice" aria-pressed="false">Jugar por voz</button>
   <div id="mic" class="dim center"></div>
   <div id="heard" class="dim center" role="status"></div>
