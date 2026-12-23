@@ -161,7 +161,7 @@ function boardSvg() {
     h += `<path class="line" d="M30 ${c}H350M${c} 30V350"/>`;
     if (cfg.labels) h += `<text x="${c}" y="380">${LETTERS[i]}</text><text x="4" y="${c + 4}">${N - i}</text>`;
   }
-  for (const p of [20, 24, 40, 56, 60]) h += `<circle class="star" cx="${xy(p)[0]}" cy="${xy(p)[1]}" r="3"/>`;
+  for (const p of [20, 24, 40, 56, 60]) h += `<circle class="star" cx="${xy(p)[0]}" cy="${xy(p)[1]}" r="4.3"/>`;
   const shown = new Set<number>();
   if (mode === 'full') for (let p = 0; p < A; p++) shown.add(p);
   if (mode === 'last') st.moves.slice(Math.max(0, at - cfg.lastN), at).forEach(p => p >= 0 && shown.add(p));

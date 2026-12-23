@@ -11,7 +11,7 @@ const data: Data = { points: { find: blank(), name: blank() }, mode: 'find', cho
 /** Reads the point to find aloud. */
 function dictate() {
   const synth = window.speechSynthesis;
-  if (!synth || !running) return;
+  if (!synth || !running || pausedAt) return;
   synth.cancel();
   const u = new SpeechSynthesisUtterance(spoken(name(target), !!gameWords()));
   u.lang = 'es-ES'; synth.speak(u);
@@ -20,10 +20,10 @@ const gameWords = () => { try { return JSON.parse(localStorage.getItem('goc-cfg'
 const voice = createVoice({
   useWords: () => false,
   problem(code) { $('dHeard').textContent = `Aviso del micrófono: ${code}`; },
-  canListen: () => running && data.mode === 'name',
+  canListen: () => running && !pausedAt && data.mode === 'name',
   listening(open) { $('dMic').textContent = open ? '● Escuchando' : ''; },
   heard(text, cmd) {
-    if (!running) return;
+    if (!running || pausedAt) return;
     $('dHeard').textContent = `He oído: «${text}»`;
     // Speaking takes longer than tapping, so it should not make a point look hard.
     if (cmd?.type === 'move') answer(cmd.p, 1000);
@@ -35,6 +35,8 @@ const save = () => { try { localStorage.setItem('goc-drill', JSON.stringify(data
 
 let running = false, missed = false, target = -1, wrong = -1, col: number | null = null, row: number | null = null;
 let start = 0, end = 0, since = 0, ok = 0, fail = 0, total = 0, timer = 0, round = 0;
+/** Time the round was paused, or 0 while it runs. */
+let pausedAt = 0, flash: { p: number; cls: string } | null = null, flashTimer = 0;
 
 /** Slow or often-missed points come up more often. */
 const weight = (p: Point) => p.n ? 1 + 4 * p.err / p.n + Math.min(3, Math.max(0, p.ms - 1500) / 1500) : 2.5;
@@ -50,10 +52,11 @@ function board() {
   for (let i = 0; i < N; i++) h += `<path class="line" d="M30 ${30 + i * 40}H350M${30 + i * 40} 30V350"/>`;
   // Letters and numbers only while choosing points, never during a round.
   if (!running) for (let i = 0; i < N; i++) h += `<text x="${30 + i * 40}" y="374">${LETTERS[i]}</text><text x="8" y="${34 + i * 40}">${N - i}</text>`;
-  for (const p of KEY) h += `<circle class="star" cx="${xy(p)[0]}" cy="${xy(p)[1]}" r="3"/>`;
+  for (const p of KEY) h += `<circle class="star" cx="${xy(p)[0]}" cy="${xy(p)[1]}" r="4.3"/>`;
   const dot = (p: number, cls: string) => { const [x, y] = xy(p); return `<circle class="${cls}" cx="${x}" cy="${y}" r="14"/>`; };
   if (!running) for (const p of data.chosen) h += dot(p, 'pick');
-  if (running && data.mode === 'name') h += dot(target, 'hit');
+  if (running && !pausedAt && data.mode === 'name') h += dot(target, 'hit');
+  if (running && flash) h += dot(flash.p, flash.cls);
   if (running && wrong >= 0) {
     const [x, y] = xy(wrong);
     h += `<path class="miss" d="M${x - 11} ${y - 11}l22 22M${x + 11} ${y - 11}l-22 22"/>`;
@@ -68,19 +71,22 @@ function render() {
   const count = data.chosen.length;
   const hidden = m === 'find' && data.dictate;
   $('dDictateRow').hidden = m !== 'find';
-  $('dRepeat').hidden = !running || !hidden;
-  $('dPrompt').textContent = !running ? `${count} ${count === 1 ? 'punto' : 'puntos'}` : m === 'find' ? (hidden ? '♪' : name(target)) : (col === null ? '?' : LETTERS[col]) + (row === null ? '' : String(row));
+  $('dRepeat').hidden = !running || !!pausedAt || !hidden;
+  $('dPause').hidden = !running;
+  $('dPause').textContent = pausedAt ? 'Continuar' : 'Pausar';
+  $('dPrompt').textContent = pausedAt ? 'En pausa' : !running ? `${count} ${count === 1 ? 'punto' : 'puntos'}` : m === 'find' ? (hidden ? '♪' : name(target)) : (col === null ? '?' : LETTERS[col]) + (row === null ? '' : String(row));
   $('dHint').textContent = !running ? 'Toca el tablero para elegir qué estudiar' : m === 'find' ? 'Toca el punto en el tablero' : 'Teclea la coordenada del punto marcado';
-  $('dPrompt').classList.toggle('small', !running);
+  $('dPrompt').classList.toggle('small', !running || !!pausedAt);
   $('dSetup').hidden = running;
   $('dVoiceRow').hidden = m !== 'name';
   $<HTMLButtonElement>('dStart').disabled = !running && count < 2;
-  $('dPad').hidden = m !== 'name' || !running;
+  $('dPad').hidden = m !== 'name' || !running || !!pausedAt;
   $('dStart').textContent = running ? 'Terminar' : count < 2 ? 'Elige al menos 2 puntos' : 'Empezar';
   document.querySelectorAll<HTMLElement>('[data-dcol]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.dcol! === col)));
   document.querySelectorAll<HTMLElement>('[data-drow]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.drow! === row)));
   // Without a limit the clock counts up.
-  const left = !data.secs ? (running ? Math.floor((Date.now() - start) / 1000) : 0) : running ? Math.max(0, Math.ceil((end - Date.now()) / 1000)) : data.secs;
+  const now = pausedAt || Date.now();
+  const left = !data.secs ? (running ? Math.floor((now - start) / 1000) : 0) : running ? Math.max(0, Math.ceil((end - now) / 1000)) : data.secs;
   $('dScore').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} · Aciertos ${ok} · Fallos ${fail}`;
   const hard = data.points[m].map((p, i) => ({ i, p, w: weight(p) })).filter(x => data.chosen.includes(x.i) && x.p.n && x.w > 1.2).sort((a, b) => b.w - a.w).slice(0, 5);
   $('dHard').textContent = hard.length ? `Te cuestan más: ${hard.map(x => name(x.i)).join(', ')}` : '';
@@ -94,8 +100,14 @@ function next() {
 
 /** A wrong answer is marked and the same point stays until it is solved. */
 function answer(p: number, allowance = 0) {
-  if (!running) return;
+  if (!running || pausedAt) return;
   const right = p === target;
+  if (data.mode === 'find') {
+    // Briefly light up the point that was touched.
+    flash = { p, cls: right ? 'pick' : 'wrong' };
+    clearTimeout(flashTimer);
+    flashTimer = window.setTimeout(() => { flash = null; render(); }, 350);
+  }
   // Only the first attempt at each point counts for the statistics.
   if (!missed) {
     const s = data.points[data.mode][target], ms = Math.max(0, Math.min(15000, Date.now() - since - allowance));
@@ -114,7 +126,7 @@ function answer(p: number, allowance = 0) {
 
 export function stopDrill() {
   if (!running) return;
-  running = false; round++; clearInterval(timer);
+  running = false; round++; clearInterval(timer); pausedAt = 0; flash = null; clearTimeout(flashTimer);
   if (voice.on) voice.stop();
   window.speechSynthesis?.cancel(); $('dMsg').classList.remove('bad');
   $('dHeard').textContent = '';
@@ -122,7 +134,27 @@ export function stopDrill() {
   save(); render();
 }
 
+function pause() {
+  if (!running || pausedAt) return;
+  pausedAt = Date.now(); flash = null;
+  if (voice.on) voice.stop();
+  window.speechSynthesis?.cancel();
+  render();
+}
+/** Must be called from a click, so that the microphone can be reopened. */
+function resume() {
+  if (!pausedAt) return;
+  const gap = Date.now() - pausedAt;
+  start += gap; end += gap; since += gap; pausedAt = 0;
+  render();
+  if (data.mode === 'find' && data.dictate) dictate();
+  if (data.voice && data.mode === 'name') voice.start();
+}
+
 export function setupDrills() {
+  $('dPause').onclick = () => pausedAt ? resume() : pause();
+  // A call or a locked screen should not eat the study time.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
   $('dCols').innerHTML = [...LETTERS].map((l, i) => `<button data-dcol="${i}">${l}</button>`).join('');
   $('dRows').innerHTML = Array.from({ length: N }, (_, i) => `<button data-drow="${i + 1}">${i + 1}</button>`).join('');
   const typed = () => { if (col !== null && row !== null) answer((N - row) * N + col); else render(); };
@@ -133,7 +165,7 @@ export function setupDrills() {
     if (running) return stopDrill();
     if (data.chosen.length < 2) return;
     running = true; round++; ok = fail = total = 0; target = -1; start = Date.now(); end = start + data.secs * 1000; $('dMsg').textContent = '';
-    timer = window.setInterval(() => { if (data.secs && Date.now() >= end) stopDrill(); else render(); }, 500);
+    timer = window.setInterval(() => { if (pausedAt) return; if (data.secs && Date.now() >= end) stopDrill(); else render(); }, 500);
     $('dHeard').textContent = '';
     next();
     // Started from this click so that the browser can ask for the microphone.

@@ -2,7 +2,7 @@ import { N, PASS, LETTERS } from './rules';
 
 export const WORDS = ['Alfa', 'Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrot', 'Golf', 'Hotel', 'Julieta'];
 const ALIASES = [
-  'alfa|alpha|ana|a|ah', 'bravo|be|ve|b|barcelona', 'charlie|charly|chárli|carlos|ce|c', 'delta|de|d|david', 'eco|echo|e|españa',
+  'alfa|alpha|ana|a|ah', 'bravo|be|ve|b|barcelona', 'charlie|charly|chárli|carlos|ce|c', 'delta|de|d|david', 'eco|echo|e|españa|es|eh|he',
   'foxtrot|fox|efe|f|francia', 'golf|gol|ge|g|granada', 'hotel|hache|h', 'julieta|juliet|juliett|julia|jota|j|juan',
 ];
 const NUMBERS = ['uno|1|una', 'dos|2', 'tres|3', 'cuatro|4', 'cinco|5', 'seis|6', 'siete|7', 'ocho|8', 'nueve|9'];
